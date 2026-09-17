@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keylogger Dashboard (educational)</title>
+  <style>
+    :root {
+      --bg: #0f1222;
+      --panel: #171b31;
+      --text: #d7dae8;
+      --muted: #8a90b8;
+      --accent: #6ea8fe;
+      --key-bg: #232a4a;
+      --key-border: #39417a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      padding: 1.2rem 2rem;
+      border-bottom: 1px solid #242a4d;
+      display: flex;
+      align-items: baseline;
+      gap: 1rem;
+    }
+    header h1 { font-size: 1.2rem; margin: 0; }
+    header p { color: var(--muted); margin: 0; font-size: 0.85rem; }
+    main {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 1.5rem 2rem;
+    }
+    .status { color: var(--muted); font-size: 0.85rem; margin-bottom: 1rem; }
+    .status .dot {
+      display: inline-block;
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #3fb06a;
+      margin-right: 0.4rem;
+    }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+      background: var(--panel);
+      border: 1px solid #232a4a;
+      border-radius: 8px;
+      padding: 0.55rem 0.9rem;
+      margin-bottom: 0.45rem;
+    }
+    .key {
+      font-family: "Cascadia Code", "Consolas", monospace;
+      background: var(--key-bg);
+      border: 1px solid var(--key-border);
+      border-radius: 5px;
+      padding: 0.15rem 0.6rem;
+      min-width: 4ch;
+      text-align: center;
+    }
+    time { color: var(--muted); font-size: 0.8rem; }
+    .empty { color: var(--muted); text-align: center; padding: 3rem 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>⌨️ Keylogger Dashboard</h1>
+    <p>educational local visualization only</p>
+  </header>
+  <main>
+    <p class="status" id="status"><span class="dot"></span>Watching /log…</p>
+    <ul id="events"></ul>
+    <p class="empty" id="empty">No events yet. Start typing in another window.</p>
+  </main>
+
+  <script>
+    // Friendly renderings for non-printable keys.
+    const DISPLAY = {
+      "space": "␣",
+      "enter": "⏎",
+      "backspace": "⌫",
+      "tab": "⇥",
+      "esc": "Esc",
+      "shift": "Shift",
+      "ctrl": "Ctrl",
+      "alt": "Alt",
+      "caps lock": "Caps Lock",
+      "up": "↑",
+      "down": "↓",
+      "left": "←",
+      "right": "→"
+    };
+
+    const list = document.getElementById("events");
+    const empty = document.getElementById("empty");
+    let cached = "";
+
+    async function refresh() {
+      try {
+        const response = await fetch("/log", { cache: "no-store" });
+        const text = await response.text();
+        if (text === cached) return;
+        cached = text;
+        renderEvents(text);
+      } catch (err) {
+        document.getElementById("status").textContent =
+          "Dashboard server unreachable.";
+      }
+    }
+
+    function renderEvents(text) {
+      const events = text
+        .split("\n")
+        .map((line) => { try { return JSON.parse(line); } catch { return null; } })
+        .filter(Boolean)
+        .slice(-200)
+        .reverse();
+
+      list.replaceChildren();
+      empty.style.display = events.length ? "none" : "block";
+
+      for (const event of events) {
+        const li = document.createElement("li");
+
+        const key = document.createElement("span");
+        key.className = "key";
+        key.textContent = DISPLAY[event.key] ?? event.key;
+
+        const time = document.createElement("time");
+        time.textContent = event.timestamp;
+
+        li.append(key, time);
+        list.append(li);
+      }
+    }
+
+    setInterval(refresh, 1000);
+    refresh();
+  </script>
+</body>
+</html>

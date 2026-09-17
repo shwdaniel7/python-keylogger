@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "educational-python-keylogger"
+version = "1.1.0"
+description = "Educational keylogger demonstrating keyboard capture, TCP socket communication and multithreading."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "shwdaniel7" }]
+keywords = ["education", "keylogger", "cybersecurity", "socket", "keyboard"]
+dependencies = ["keyboard>=0.13.5"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+keylogger = "main:main"
+
+[tool.setuptools]
+py-modules = ["main", "config", "protocol", "keylogger", "server", "http_server"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501"]
