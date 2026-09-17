@@ -1,64 +1,104 @@
+"""Event receiver.
+
+Listens for key events sent by the capture side and persists them to a log
+file. Each connection is handled on its own thread so that capturing never
+blocks on a slow client.
+
+The event server is intentionally local-only (127.0.0.1) and the log file
+lives in the system temporary directory.
+"""
+
+import logging
 import socket
-import os
-import tempfile
+import threading
 
-def server():
-    # Caminho único na pasta temporária
-    caminho_temp = os.path.join(tempfile.gettempdir(), "dados.txt")
+import config
+from protocol import bytes_to_event
 
-    servidor = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    # Evita o erro de porta já em uso ao reiniciar
-    servidor.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    servidor.bind(('127.0.0.1', 5000))
-    servidor.listen(5)
+log = logging.getLogger(__name__)
 
-    print("[SERVIDOR] Aguardando conexões brutas na porta 5000...")
+_STOP = threading.Event()
+_WRITE_LOCK = threading.Lock()
 
-    # Garante que o arquivo existe
-    if not os.path.exists(caminho_temp):
-        with open(caminho_temp, "w", encoding="utf-8") as f:
-            f.write("Aguardando dados...\n")
 
-    while True:
-        conexao, cliente = servidor.accept()
-        
-        try:
-            # Recebe os dados brutos da requisição
-            requisicao = conexao.recv(2048).decode('utf-8', errors='ignore')
-            
-            if requisicao:
-                # SE FOR O NAVEGADOR (LIVE SERVER) PEDINDO OS DADOS
-                if "GET" in requisicao:
-                    with open(caminho_temp, "r", encoding="utf-8") as arquivo:
-                        conteudo = arquivo.read()
-                    
-                    # Monta a resposta HTTP perfeita para o navegador aceitar sem dar timeout ou CORS
-                    resposta = (
-                        "HTTP/1.1 200 OK\r\n"
-                        "Content-Type: text/plain; charset=utf-8\r\n"
-                        "Access-Control-Allow-Origin: *\r\n"
-                        f"Content-Length: {len(conteudo.encode('utf-8'))}\r\n"
-                        "Connection: close\r\n"
-                        "\r\n"
-                        f"{conteudo}"
-                    )
-                    conexao.sendall(resposta.encode('utf-8'))
-                
-                # SE FOR O SEU OUTRO SCRIPT ENVIANDO INFORMAÇÕES
-                else:
-                    print("\n--- Nova Informação Recebida ---")
-                    print(requisicao)
-                    
-                    # Salva no arquivo temporário oculto
-                    with open(caminho_temp, "a", encoding="utf-8") as arquivo:
-                        arquivo.write(f"{requisicao}\n")
-                    
-                    # Responde pro script que deu tudo certo
-                    resposta = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    conexao.sendall(resposta.encode('utf-8'))
-                    
-        except Exception as e:
-            print(f"Erro ao processar conexão: {e}")
-        finally:
-            # ISSO DAQUI É O MAIS IMPORTANTE: Fecha a conexão pro navegador não dar timeout!
-            conexao.close()
+def stop() -> None:
+    """Signal the serving loop to stop at its next opportunity."""
+    _STOP.set()
+
+
+def _append_line(line: bytes, log_path: str) -> None:
+    with _WRITE_LOCK:
+        with open(log_path, "ab") as handle:
+            handle.write(line)
+            handle.write(b"\n")
+
+
+def _process_line(line: bytes, log_path: str) -> None:
+    try:
+        event = bytes_to_event(line)
+    except ValueError as err:
+        log.warning("Ignoring malformed event: %s", err)
+        return
+    log.info("Key %r @ %s", event["key"], event["timestamp"])
+    _append_line(line, log_path)
+
+
+def _handle_connection(connection: socket.socket, log_path: str) -> None:
+    with connection:
+        pending = b""
+        while True:
+            chunk = connection.recv(config.BUFFER_SIZE)
+            if not chunk:
+                break
+            pending += chunk
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                if line.strip():
+                    _process_line(line, log_path)
+
+
+def serve(
+    ready: threading.Event | None = None,
+    host: str = config.HOST,
+    port: int = config.EVENT_PORT,
+    log_path: str | None = None,
+    stop_event: threading.Event | None = None,
+) -> None:
+    """Run the event server until ``stop()`` is called (or stop_event is set).
+
+    If the server cannot bind, the ``ready`` event is still set so callers
+    do not block forever; the capture side will simply buffer events and
+    log warnings until the port becomes available.
+    """
+    stop_flag = stop_event if stop_event is not None else _STOP
+    path = log_path or config.LOG_FILE
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        listener.bind((host, port))
+    except OSError as err:
+        log.error("Cannot bind event server on %s:%s: %s", host, port, err)
+        if ready is not None:
+            ready.set()
+        return
+    listener.listen(5)
+    listener.settimeout(0.5)
+    log.info("Event server listening on %s:%s", host, port)
+    if ready is not None:
+        ready.set()
+
+    try:
+        while not stop_flag.is_set():
+            try:
+                connection, _ = listener.accept()
+            except socket.timeout:
+                continue
+            threading.Thread(
+                target=_handle_connection,
+                args=(connection, path),
+                name="event-client",
+                daemon=True,
+            ).start()
+    finally:
+        listener.close()

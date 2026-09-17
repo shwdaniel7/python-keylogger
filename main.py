@@ -1,20 +1,56 @@
+"""Entry point.
+
+Wires together the event receiver, the local dashboard server and the
+keyboard capture, then blocks until the user presses ESC or Ctrl+C.
+"""
+
+import logging
 import threading
-import time
-from server import server
-from keylogger import keylogger
+
+import config
+import http_server
+import keylogger
+import server
+
+log = logging.getLogger("main")
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)-8s %(name)s: %(message)s",
+    )
+
+    event_ready = threading.Event()
+    http_ready = threading.Event()
+
+    event_thread = threading.Thread(
+        target=server.serve,
+        args=(event_ready,),
+        name="event-server",
+        daemon=True,
+    )
+    http_thread = threading.Thread(
+        target=http_server.serve,
+        args=(http_ready,),
+        name="http-server",
+        daemon=True,
+    )
+    event_thread.start()
+    http_thread.start()
+
+    event_ready.wait(timeout=5)
+    http_ready.wait(timeout=5)
+
+    try:
+        keylogger.run(config.HOST, config.EVENT_PORT)
+    except KeyboardInterrupt:
+        log.info("Interrupted by user (Ctrl+C).")
+    finally:
+        keylogger.stop()
+        server.stop()
+        http_server.stop()
+
 
 if __name__ == "__main__":
-    # 1. Cria uma linha de execução separada para o servidor
-    thread_servidor = threading.Thread(target=server)
-    
-    # 2. Define como 'daemon' para que o servidor feche automaticamente quando você fechar o terminal de escolhas
-    thread_servidor.daemon = True
-    
-    # 3. Inicia o servidor em segundo plano
-    thread_servidor.start()
-    
-    # Pequena pausa de 1 segundo apenas para dar tempo do servidor ligar antes de limpar a tela
-    time.sleep(1)
-    
-    # 4. Inicia o seu script de escolhas no terminal principal
-    keylogger()
+    main()
