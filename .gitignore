@@ -24,9 +24,11 @@ Thumbs.db
 # Python cache
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
+
+# Coverage
+.coverage
+htmlcov/
 
 # Logs
 *.log
-
-# Test files
-index.html
