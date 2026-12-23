@@ -92,7 +92,7 @@ def serve(
         while not stop_flag.is_set():
             try:
                 connection, _ = listener.accept()
-            except socket.timeout:
+            except TimeoutError:
                 continue
             threading.Thread(
                 target=_handle_connection,
